@@ -42,7 +42,7 @@ import {
   RunSessionLifecycle,
 } from './runSession';
 import { RunnerSessionRegistry } from './sessionRegistry';
-import { assignSharedPages } from './sharedPages';
+import { assignSharedPages, freshModulesOptions } from './sharedPages';
 import {
   type BrowserV8CoverageRuntime,
   closeSecondaryPages,
@@ -603,8 +603,10 @@ export const createHeadlessScheduler = async ({
         },
       });
 
+      const freshModules = freshModulesOptions();
       const inlineOptions: BrowserHostConfig = {
         ...hostOptions,
+        ...(freshModules ? { freshModules } : {}),
         // The runner page resolves only its own `(project, browser)` row; a
         // worker page never needs the other rows of this run.
         projects: [toWireRow(file.row)],
@@ -797,7 +799,8 @@ export const createHeadlessScheduler = async ({
             // Batches never mix rows: a page belongs to one context/viewport pair.
             if (shareWorkerFixtures(next.row)) {
               while (
-                batch.length < nonIsolatedBatchSize &&
+                // The patch's pages decide the batches when it assigned them.
+                (pageOf !== undefined || batch.length < nonIsolatedBatchSize) &&
                 queue[0]?.row === next.row &&
                 pageOf?.(queue[0]) === pageOf?.(next)
               ) {
