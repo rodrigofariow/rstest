@@ -1,6 +1,6 @@
 // Like the setImmediate polyfill in exceljs's browser bundle: each evaluation posts to its own
 // message listener.
-if (!('setImmediate' in window)) {
+if (!Reflect.has(window, 'setImmediate')) {
   const prefix = `setImmediate$${Math.random()}$`;
   const tasks = new Map<number, () => void>();
   let nextId = 0;
