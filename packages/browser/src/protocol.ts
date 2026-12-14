@@ -191,7 +191,18 @@ export type BrowserLogPayload = {
   trace?: string;
 };
 
+/** Prototype for #2306: fresh modules on a reused page (see client/freshPage.ts). */
+export type BrowserFreshModulesOptions = {
+  /** Resets to leave out, to find which one a failure needs. */
+  skip: readonly ('timers' | 'resources' | 'listeners' | 'objects')[];
+  /** Listener targets (`window`) or `target:type` pairs to keep, for the same reason. */
+  keepListeners: readonly string[];
+  /** Log each removed listener. */
+  log: boolean;
+};
+
 export type BrowserHostConfig = {
+  freshModules?: BrowserFreshModulesOptions;
   rootPath: string;
   projects: BrowserProjectWireRow[];
   snapshot: {
@@ -258,6 +269,10 @@ export type BrowserHostConfig = {
 
 export const RSTEST_BROWSER_CACHE_CLEANERS_KEY =
   '@rstest/browser/cache-cleaners';
+
+/** fleet-web's fork: evicts every module but rstest's own, for fresh modules on a reused page. */
+export const RSTEST_BROWSER_MODULE_EVICTORS_KEY =
+  '@rstest/browser/module-evictors' as const;
 
 /**
  * The wrapper every runner document posts over `postMessage` / the headless

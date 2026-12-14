@@ -48,6 +48,7 @@ import {
   DISPATCH_NAMESPACE_FILE_CLEANUP,
   getFileTaskId,
   RSTEST_BROWSER_CACHE_CLEANERS_KEY,
+  RSTEST_BROWSER_MODULE_EVICTORS_KEY,
   RSTEST_CONFIG_MESSAGE_TYPE,
 } from '../protocol';
 import {
@@ -60,6 +61,11 @@ import {
   sendDispatchRequest,
 } from './dispatchTransport';
 import { callBrowserRpc } from './browserRpc';
+import {
+  type FreshPage,
+  restoreFreshPage,
+  snapshotFreshPage,
+} from './freshPage';
 import { resetViewport, setViewportConcurrencyReader } from './viewport';
 import { adoptRunIdentity, getRunIdentity } from './runIdentity';
 import { BrowserSnapshotEnvironment } from './snapshot';
@@ -174,6 +180,17 @@ const clearBrowserTestEntryCache = (testEntryPath: string): void => {
       >
   )[RSTEST_BROWSER_CACHE_CLEANERS_KEY];
   cleaners?.forEach((clean) => clean(testEntryPath));
+};
+
+const evictModules = (): void => {
+  const evictors = (
+    globalThis as typeof globalThis &
+      Record<
+        typeof RSTEST_BROWSER_MODULE_EVICTORS_KEY,
+        Set<() => void> | undefined
+      >
+  )[RSTEST_BROWSER_MODULE_EVICTORS_KEY];
+  evictors?.forEach((evict) => evict());
 };
 
 type GlobalWithRuntimeEnv = typeof globalThis &
@@ -696,12 +713,24 @@ const run = async () => {
       >
     | undefined;
   let previousIstanbulCoverage: CoverageMapData | undefined;
+  let freshPage: FreshPage | undefined;
+  let freshPageLog: string[] = [];
   try {
     for (let fileIndex = 0; fileIndex < testKeysToRun.length; fileIndex++) {
       const key = testKeysToRun[fileIndex]!;
       const testPath = toAbsolutePath(key, currentProject.projectRoot);
       options = { ...options, testFile: testPath };
       window.__RSTEST_BROWSER_OPTIONS__ = options;
+      if (options.freshModules) {
+        if (freshPage) {
+          freshPageLog = restoreFreshPage(freshPage);
+          evictModules();
+        } else {
+          freshPage = snapshotFreshPage(options.freshModules);
+        }
+        // The evicted setup files evaluate again and register their hooks anew.
+        setupListeners = undefined;
+      }
       const taskStack: CurrentTaskInfo[] = [
         {
           taskId: getFileTaskId(testPath),
@@ -737,6 +766,10 @@ const run = async () => {
       if (keepWorkerFixtures) {
         restoreWorkerConsole = restoreConsole;
       }
+      if (options.freshModules?.log && freshPageLog.length > 0) {
+        console.log(`[Rstest fresh] put back: ${freshPageLog.join(' | ')}`);
+      }
+      freshPageLog = [];
 
       const workerState: WorkerState = {
         // Core sees the row as its own project: every id and payload the
