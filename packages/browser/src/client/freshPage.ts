@@ -304,6 +304,175 @@ const restoreObjects = (
   }
 };
 
+// The previous file's app keeps its connections open, and an open connection blocks deleting
+// its database.
+const recordDatabaseConnections = (): { closeAll: () => void } => {
+  const requests: IDBOpenDBRequest[] = [];
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (
+    this: IDBFactory,
+    ...args: Parameters<IDBFactory['open']>
+  ) {
+    const request = open.apply(this, args);
+    requests.push(request);
+    return request;
+  };
+  return {
+    closeAll: () => {
+      for (const request of requests.splice(0)) {
+        if (request.readyState === 'pending') {
+          request.addEventListener('success', () => request.result.close());
+        } else {
+          // Undefined when the open failed.
+          (request.result as IDBDatabase | undefined)?.close();
+        }
+      }
+    },
+  };
+};
+
+// A page of its own opens in a new browser context, with none of these.
+type StorageSnapshot = {
+  localStorage: [string, string][];
+  sessionStorage: [string, string][];
+  cookies: ReadonlySet<string>;
+  databases: ReadonlySet<string>;
+  caches: ReadonlySet<string>;
+};
+
+const storageEntries = (storage: Storage): [string, string][] =>
+  Array.from({ length: storage.length }, (_, index) => {
+    const key = storage.key(index) ?? '';
+    return [key, storage.getItem(key) ?? ''];
+  });
+
+const cookieNames = (): Set<string> =>
+  new Set(
+    document.cookie
+      .split(';')
+      .map((cookie) => cookie.split('=', 1)[0]?.trim() ?? '')
+      .filter(Boolean),
+  );
+
+const snapshotStorage = async (): Promise<StorageSnapshot> => ({
+  localStorage: storageEntries(localStorage),
+  sessionStorage: storageEntries(sessionStorage),
+  cookies: cookieNames(),
+  databases: new Set(
+    (await indexedDB.databases()).flatMap(({ name }) =>
+      name === undefined ? [] : [name],
+    ),
+  ),
+  caches: new Set('caches' in window ? await caches.keys() : []),
+});
+
+const deleteDatabase = (name: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.addEventListener('success', () => resolve(true));
+    request.addEventListener('error', () => resolve(false));
+    // Waiting on would hang the next file: what keeps it open is outside the page's modules.
+    request.addEventListener('blocked', () => resolve(false));
+  });
+
+const restoreStorage = async (
+  fresh: FreshPage,
+  log: string[],
+  unresettable: string[],
+): Promise<void> => {
+  const { storage } = fresh;
+  for (const [label, area, entries] of [
+    ['localStorage', localStorage, storage.localStorage],
+    ['sessionStorage', sessionStorage, storage.sessionStorage],
+  ] as const) {
+    if (JSON.stringify(storageEntries(area)) === JSON.stringify(entries)) {
+      continue;
+    }
+    log.push(label);
+    area.clear();
+    for (const [key, value] of entries) {
+      area.setItem(key, value);
+    }
+  }
+  const addedCookies = () =>
+    [...cookieNames()].filter((name) => !storage.cookies.has(name));
+  if (addedCookies().length > 0) {
+    log.push('cookies');
+    if ('cookieStore' in window) {
+      for (const cookie of await cookieStore.getAll()) {
+        if (cookie.name === undefined || storage.cookies.has(cookie.name)) {
+          continue;
+        }
+        // Chromium lists both; a cookie is deleted only with the path and domain it was set with.
+        const path: unknown = Reflect.get(cookie, 'path');
+        const domain: unknown = Reflect.get(cookie, 'domain');
+        await cookieStore.delete({
+          name: cookie.name,
+          ...(typeof path === 'string' && { path }),
+          ...(typeof domain === 'string' && { domain }),
+        });
+      }
+    } else {
+      for (const name of addedCookies()) {
+        document.cookie = `${name}=; max-age=0; path=/`;
+      }
+    }
+    const kept = addedCookies();
+    if (kept.length > 0) {
+      unresettable.push(`it set the cookies ${kept.join(', ')}`);
+    }
+  }
+  fresh.databaseConnections.closeAll();
+  for (const { name } of await indexedDB.databases()) {
+    if (name === undefined || storage.databases.has(name)) {
+      continue;
+    }
+    log.push(`indexedDB ${name}`);
+    if (!(await deleteDatabase(name))) {
+      unresettable.push(`it kept the IndexedDB database ${name} open`);
+    }
+  }
+  if ('caches' in window) {
+    for (const key of await caches.keys()) {
+      if (!storage.caches.has(key)) {
+        log.push(`caches ${key}`);
+        await caches.delete(key);
+      }
+    }
+  }
+};
+
+type PageLivedRstest = Record<
+  'useRealTimers' | 'resetConfig' | 'restoreAllMocks' | 'unstubAllEnvs',
+  () => unknown
+>;
+
+export type FreshRstest = {
+  api: PageLivedRstest;
+  objects: Map<object, ObjectSnapshot>;
+};
+
+/**
+ * At the first file, once rstest's API exists: rstest builds it once for the page (#1376), and
+ * setup files patch it on every evaluation.
+ */
+export const snapshotRstest = (api: PageLivedRstest): FreshRstest => ({
+  api,
+  objects: new Map([
+    [api, { label: 'rs', descriptors: Object.getOwnPropertyDescriptors(api) }],
+  ]),
+});
+
+// A page of its own gets an `rs` with real timers, its config, and no spies or stubbed env.
+const restoreRstest = ({ api, objects }: FreshRstest, log: string[]): void => {
+  restoreObjects(objects, log);
+  api.useRealTimers();
+  api.resetConfig();
+  api.restoreAllMocks();
+  // Its env lives on a runner global. Stubbed globals need nothing more: the window goes back.
+  api.unstubAllEnvs();
+};
+
 // The registry cannot unregister: a later file would get the first file's class for the name.
 const recordCustomElements = (): (() => string[]) => {
   const defined: string[] = [];
@@ -321,6 +490,9 @@ const recordCustomElements = (): (() => string[]) => {
 export type FreshPage = {
   options: BrowserFreshModulesOptions;
   takeCustomElements: () => string[];
+  databaseConnections: { closeAll: () => void };
+  storage: StorageSnapshot;
+  location: { url: string; historyState: unknown; title: string };
   recorders: Record<'timers' | 'resources' | 'listeners', Recorder>;
   windowDescriptors: Record<PropertyKey, PropertyDescriptor>;
   handlers: Map<string, unknown>;
@@ -331,10 +503,11 @@ export type FreshPage = {
 };
 
 /** Before the first file's setup files: everything after this is undone before each next file. */
-export const snapshotFreshPage = (
+export const snapshotFreshPage = async (
   options: BrowserFreshModulesOptions,
-): FreshPage => {
+): Promise<FreshPage> => {
   const takeCustomElements = recordCustomElements();
+  const databaseConnections = recordDatabaseConnections();
   const recorders = {
     timers: recordPageTimers(),
     resources: recordPageResources(),
@@ -353,6 +526,13 @@ export const snapshotFreshPage = (
   return {
     options,
     takeCustomElements,
+    databaseConnections,
+    storage: await snapshotStorage(),
+    location: {
+      url: location.href,
+      historyState: history.state,
+      title: document.title,
+    },
     recorders,
     windowDescriptors,
     handlers,
@@ -439,17 +619,24 @@ export type FreshPageRestore = {
   unresettable: string[];
 };
 
-/** Puts the realm back as `snapshotFreshPage` found it. */
-export const restoreFreshPage = (fresh: FreshPage): FreshPageRestore => {
+/** Puts the page back as `snapshotFreshPage` and `snapshotRstest` found it. */
+export const restoreFreshPage = async (
+  fresh: FreshPage,
+  rstest: FreshRstest | undefined,
+): Promise<FreshPageRestore> => {
   const log: string[] = [];
   const unresettable: string[] = [];
+  const { skip } = fresh.options;
+  // First: its fake timers and stubs are on the globals the rest puts back.
+  if (rstest && !skip.includes('rstest')) {
+    restoreRstest(rstest, log);
+  }
   const customElements = fresh.takeCustomElements();
   if (customElements.length > 0) {
     unresettable.push(
       `it defined the custom elements ${customElements.join(', ')}`,
     );
   }
-  const { skip } = fresh.options;
   for (const kind of ['timers', 'resources', 'listeners'] as const) {
     if (!skip.includes(kind)) {
       fresh.recorders[kind].release(log);
@@ -485,6 +672,19 @@ export const restoreFreshPage = (fresh: FreshPage): FreshPageRestore => {
   restoreWindow(fresh, log, unresettable);
   if (!skip.includes('objects')) {
     restoreObjects(fresh.objects, log);
+  }
+  // After the <head> nodes: a <title> the previous file added is gone with them.
+  const { url, historyState, title } = fresh.location;
+  if (location.href !== url || !Object.is(history.state, historyState)) {
+    log.push('location');
+    history.replaceState(historyState, '', url);
+  }
+  if (document.title !== title) {
+    log.push('title');
+    document.title = title;
+  }
+  if (!skip.includes('storage')) {
+    await restoreStorage(fresh, log, unresettable);
   }
   return { log, unresettable };
 };

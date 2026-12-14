@@ -193,7 +193,9 @@ export type BrowserLogPayload = {
 /** Prototype for #2306: fresh modules on a reused page (see client/freshPage.ts). */
 export type BrowserFreshModulesOptions = {
   /** Resets to leave out, to find which one a failure needs. */
-  skip: readonly ('timers' | 'resources' | 'listeners' | 'objects')[];
+  skip: readonly (
+    'timers' | 'resources' | 'listeners' | 'objects' | 'storage' | 'rstest'
+  )[];
   /** Listener targets (`window`) or `target:type` pairs to keep, for the same reason. */
   keepListeners: readonly string[];
   /** Log each removed listener. */
