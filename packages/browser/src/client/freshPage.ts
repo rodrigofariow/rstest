@@ -234,6 +234,31 @@ const snapshotObjects = (
   // Setup files patch the locator API on every evaluation; rstest keeps its modules.
   add('Locator.prototype', Locator.prototype);
   add('page', page);
+  // Not reachable from a window property, and polyfills patch them as much as the others.
+  const iteratorOf = (iterable: Iterable<unknown>) =>
+    Object.getPrototypeOf(iterable[Symbol.iterator]());
+  const generator = Object.getPrototypeOf(function* () {});
+  const asyncGenerator = Object.getPrototypeOf(async function* () {});
+  for (const [label, object] of [
+    ['%IteratorPrototype%', Object.getPrototypeOf(iteratorOf([]))],
+    ['%ArrayIteratorPrototype%', iteratorOf([])],
+    ['%StringIteratorPrototype%', iteratorOf('')],
+    ['%MapIteratorPrototype%', iteratorOf(new Map())],
+    ['%SetIteratorPrototype%', iteratorOf(new Set())],
+    ['%GeneratorFunction.prototype%', generator],
+    ['%GeneratorPrototype%', generator.prototype],
+    ['%AsyncGeneratorFunction.prototype%', asyncGenerator],
+    ['%AsyncGeneratorPrototype%', asyncGenerator.prototype],
+    [
+      '%AsyncIteratorPrototype%',
+      Object.getPrototypeOf(asyncGenerator.prototype),
+    ],
+    ['%AsyncFunction.prototype%', Object.getPrototypeOf(async () => {})],
+    ['%TypedArray%', Object.getPrototypeOf(Uint8Array)],
+    ['%TypedArray.prototype%', Object.getPrototypeOf(Uint8Array.prototype)],
+  ] as const) {
+    add(label, object);
+  }
   for (const key of Object.keys(windowDescriptors)) {
     if (isRunnerGlobal(key) || NOT_RESTORED_OBJECTS.has(key)) {
       continue;
@@ -279,8 +304,23 @@ const restoreObjects = (
   }
 };
 
+// The registry cannot unregister: a later file would get the first file's class for the name.
+const recordCustomElements = (): (() => string[]) => {
+  const defined: string[] = [];
+  const define = CustomElementRegistry.prototype.define;
+  CustomElementRegistry.prototype.define = function (
+    this: CustomElementRegistry,
+    ...args: Parameters<CustomElementRegistry['define']>
+  ) {
+    define.apply(this, args);
+    defined.push(args[0]);
+  };
+  return () => defined.splice(0);
+};
+
 export type FreshPage = {
   options: BrowserFreshModulesOptions;
+  takeCustomElements: () => string[];
   recorders: Record<'timers' | 'resources' | 'listeners', Recorder>;
   windowDescriptors: Record<PropertyKey, PropertyDescriptor>;
   handlers: Map<string, unknown>;
@@ -294,6 +334,7 @@ export type FreshPage = {
 export const snapshotFreshPage = (
   options: BrowserFreshModulesOptions,
 ): FreshPage => {
+  const takeCustomElements = recordCustomElements();
   const recorders = {
     timers: recordPageTimers(),
     resources: recordPageResources(),
@@ -311,6 +352,7 @@ export const snapshotFreshPage = (
   }
   return {
     options,
+    takeCustomElements,
     recorders,
     windowDescriptors,
     handlers,
@@ -338,7 +380,11 @@ const isChunkStylesheet = (node: ChildNode): boolean =>
   node instanceof HTMLLinkElement &&
   (node.hasAttribute('data-rspack') || node.hasAttribute('data-webpack'));
 
-const restoreWindow = (fresh: FreshPage, log: string[]): void => {
+const restoreWindow = (
+  fresh: FreshPage,
+  log: string[],
+  unresettable: string[],
+): void => {
   const kept: string[] = [];
   for (const key of Reflect.ownKeys(window)) {
     if (isRunnerGlobal(key)) {
@@ -380,15 +426,29 @@ const restoreWindow = (fresh: FreshPage, log: string[]): void => {
     }
   }
   if (kept.length > 0) {
-    console.warn(
-      `[Rstest] Could not put back window globals a test file changed: ${kept.join(', ')}`,
+    unresettable.push(
+      `it changed the non-configurable globals ${kept.join(', ')}`,
     );
   }
 };
 
-/** Puts the realm back as `snapshotFreshPage` found it. Returns what it changed, for the log. */
-export const restoreFreshPage = (fresh: FreshPage): string[] => {
+export type FreshPageRestore = {
+  /** What it put back, for RSTEST_BROWSER_FRESH_LOG. */
+  log: string[];
+  /** What the previous file left that nothing can reset; the next file fails on it. */
+  unresettable: string[];
+};
+
+/** Puts the realm back as `snapshotFreshPage` found it. */
+export const restoreFreshPage = (fresh: FreshPage): FreshPageRestore => {
   const log: string[] = [];
+  const unresettable: string[] = [];
+  const customElements = fresh.takeCustomElements();
+  if (customElements.length > 0) {
+    unresettable.push(
+      `it defined the custom elements ${customElements.join(', ')}`,
+    );
+  }
   const { skip } = fresh.options;
   for (const kind of ['timers', 'resources', 'listeners'] as const) {
     if (!skip.includes(kind)) {
@@ -422,9 +482,9 @@ export const restoreFreshPage = (fresh: FreshPage): string[] => {
       node.remove();
     }
   }
-  restoreWindow(fresh, log);
+  restoreWindow(fresh, log, unresettable);
   if (!skip.includes('objects')) {
     restoreObjects(fresh.objects, log);
   }
-  return log;
+  return { log, unresettable };
 };
