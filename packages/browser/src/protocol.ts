@@ -269,7 +269,12 @@ export type BrowserHostConfig = {
 export const RSTEST_BROWSER_CACHE_CLEANERS_KEY =
   '@rstest/browser/cache-cleaners';
 
-/** fleet-web's fork: evicts every module but rstest's own, for fresh modules on a reused page. */
+/**
+ * For fresh modules on a reused page (#2306 prototype): the modules loaded before the first
+ * file's setup files are the runner's, and every module loaded after is evicted before each next
+ * file. Not by path: which modules have `@rstest` in their path depends on the install layout
+ * (none do in rstest's own repo).
+ */
 export const RSTEST_BROWSER_MODULE_EVICTORS_KEY =
   '@rstest/browser/module-evictors' as const;
 
