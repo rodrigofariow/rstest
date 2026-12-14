@@ -10,6 +10,7 @@ import {
   type RuntimeConfig,
 } from '@rstest/core/internal/browser';
 import type { BrowserName } from './protocol';
+import { sharedPagesPatchEnabled } from './sharedPages';
 import { resolveBrowserViewportPreset } from './viewportPresets';
 
 type BrowserProjectConfig =
@@ -253,6 +254,7 @@ const reportUnsupportedBrowserOptions = (
 
   if (
     isBrowserOnlyRun &&
+    !sharedPagesPatchEnabled() &&
     browserProjects.some(
       ({ normalizedConfig: config }) =>
         config.isolate === false && (config.setupFiles?.length ?? 0) > 0,

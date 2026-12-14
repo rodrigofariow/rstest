@@ -43,6 +43,7 @@ import {
   RunSessionLifecycle,
 } from './runSession';
 import { RunnerSessionRegistry } from './sessionRegistry';
+import { assignSharedPages, sharedPagesPatchEnabled } from './sharedPages';
 import {
   expandToRows,
   groupRowsByProject,
@@ -91,7 +92,8 @@ type HeadlessSchedulerDeps = {
  * worker page lifecycle both read this one predicate.
  */
 const shareWorkerFixtures = (row: BrowserProjectRuntime): boolean =>
-  !row.hasSetupFiles && row.runtimeConfig?.isolate === false;
+  (sharedPagesPatchEnabled() || !row.hasSetupFiles) &&
+  row.runtimeConfig?.isolate === false;
 
 export const createHeadlessScheduler = async ({
   context,
@@ -720,6 +722,9 @@ export const createHeadlessScheduler = async ({
       ...expanded.filter((file) => !launchPool.isOpen(file.row.launchKey)),
     ];
     const concurrency = getHeadlessConcurrency(context, queue.length);
+    const pageOf = assignSharedPages(queue, concurrency, (file) =>
+      shareWorkerFixtures(file.row),
+    );
     const bail = context.normalizedConfig.bail;
     const bailReached = (): boolean =>
       Boolean(bail && context.stateManager.getCountOfFailedTests() >= bail);
@@ -776,7 +781,8 @@ export const createHeadlessScheduler = async ({
             if (shareWorkerFixtures(next.row)) {
               while (
                 batch.length < nonIsolatedBatchSize &&
-                queue[0]?.row === next.row
+                queue[0]?.row === next.row &&
+                pageOf?.(queue[0]) === pageOf?.(next)
               ) {
                 batch.push(queue.shift()!);
               }
