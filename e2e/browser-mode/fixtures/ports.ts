@@ -77,6 +77,7 @@ export const BROWSER_PORTS = {
   'browser-federation-global-setup-remote': 5300,
   commands: 5316,
   'commands-watch': 5318,
+  'fresh-modules': 5320,
 } as const;
 
 const browserPortValues = Object.values(BROWSER_PORTS);
