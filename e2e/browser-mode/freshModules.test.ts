@@ -31,4 +31,17 @@ describe('browser mode - fresh modules on a shared page (#2306 prototype)', () =
     expect(output).toContain('custom elements fresh-leaked-element');
     expect(output).toMatch(/Test Files.*1 failed.*1 passed/);
   });
+
+  it('puts storage, the URL, the title and rs back even when a file fails its afterAll', async () => {
+    const { expectExecFailed, cli } = await runBrowserCli('fresh-modules', {
+      args: ['e-leaves-page-state', 'f-finds-a-fresh-page'],
+      env,
+    });
+
+    await expectExecFailed();
+    const output = `${cli.stdout}${cli.stderr}`;
+    expect(output).toContain('e-leaves-page-state afterAll fails');
+    expect(output).toMatch(/Test Files.*1 failed.*1 passed/);
+    expect(output).toMatch(/Tests.*4 passed/);
+  });
 });

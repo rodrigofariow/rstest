@@ -9,7 +9,14 @@ import type { ScheduledTestFile } from './schedulerSeam';
 export const sharedPagesPatchEnabled = (): boolean =>
   process.env.RSTEST_BROWSER_SHARED_PAGES === '1';
 
-const FRESH_RESETS = ['timers', 'resources', 'listeners', 'objects'] as const;
+const FRESH_RESETS = [
+  'timers',
+  'resources',
+  'listeners',
+  'objects',
+  'storage',
+  'rstest',
+] as const;
 
 /** RSTEST_BROWSER_FRESH_MODULES=1: every file on a shared page gets fresh modules. */
 export const freshModulesOptions = ():
