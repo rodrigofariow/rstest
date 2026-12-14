@@ -182,16 +182,19 @@ const clearBrowserTestEntryCache = (testEntryPath: string): void => {
   cleaners?.forEach((clean) => clean(testEntryPath));
 };
 
-const evictModules = (): void => {
-  const evictors = (
+type ModuleEvictor = {
+  recordRunnerModules: () => void;
+  evictTestModules: () => void;
+};
+
+const moduleEvictors = (): ReadonlySet<ModuleEvictor> =>
+  (
     globalThis as typeof globalThis &
       Record<
         typeof RSTEST_BROWSER_MODULE_EVICTORS_KEY,
-        Set<() => void> | undefined
+        Set<ModuleEvictor> | undefined
       >
-  )[RSTEST_BROWSER_MODULE_EVICTORS_KEY];
-  evictors?.forEach((evict) => evict());
-};
+  )[RSTEST_BROWSER_MODULE_EVICTORS_KEY] ?? new Set();
 
 type GlobalWithRuntimeEnv = typeof globalThis &
   Record<symbol, unknown> & {
@@ -724,7 +727,9 @@ const run = async () => {
       if (options.freshModules) {
         if (freshPage) {
           freshPageLog = restoreFreshPage(freshPage);
-          evictModules();
+          for (const evictor of moduleEvictors()) {
+            evictor.evictTestModules();
+          }
         } else {
           freshPage = snapshotFreshPage(options.freshModules);
         }
@@ -991,6 +996,16 @@ const run = async () => {
           // setup hooks retain per-file semantics without recreating the worker.
           if (setupListeners) {
             runtime.runner.setRootSuiteListeners(setupListeners);
+          }
+          if (options.freshModules && fileIndex === 0) {
+            // Rstest's fake-timer controller lives for the page (#1376) and captures the timers
+            // it falls back on when first used. Created after app code, it would keep a
+            // `setImmediate` polyfill whose listener the reset removes, and every later
+            // `advanceTimersByTimeAsync` would wait forever.
+            runtime.api.rstest.useRealTimers();
+            for (const evictor of moduleEvictors()) {
+              evictor.recordRunnerModules();
+            }
           }
           await loadSetupFiles();
           setupListeners ??= runtime.runner.getRootSuiteListeners();
