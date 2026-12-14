@@ -42,6 +42,7 @@ import {
   RunSessionLifecycle,
 } from './runSession';
 import { RunnerSessionRegistry } from './sessionRegistry';
+import { assignSharedPages } from './sharedPages';
 import {
   type BrowserV8CoverageRuntime,
   closeSecondaryPages,
@@ -733,6 +734,9 @@ export const createHeadlessScheduler = async ({
       ...expanded.filter((file) => !launchPool.isOpen(file.row.launchKey)),
     ];
     const concurrency = getHeadlessConcurrency(context, queue.length);
+    const pageOf = assignSharedPages(queue, concurrency, (file) =>
+      shareWorkerFixtures(file.row),
+    );
     const bail = context.normalizedConfig.bail;
     const bailReached = (): boolean =>
       Boolean(bail && context.stateManager.getCountOfFailedTests() >= bail);
@@ -794,7 +798,8 @@ export const createHeadlessScheduler = async ({
             if (shareWorkerFixtures(next.row)) {
               while (
                 batch.length < nonIsolatedBatchSize &&
-                queue[0]?.row === next.row
+                queue[0]?.row === next.row &&
+                pageOf?.(queue[0]) === pageOf?.(next)
               ) {
                 batch.push(queue.shift()!);
               }
