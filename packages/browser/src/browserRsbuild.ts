@@ -55,6 +55,7 @@ import {
   type BrowserProjectRuntime,
   type BrowserViewport,
   RSTEST_BROWSER_CACHE_CLEANERS_KEY,
+  RSTEST_BROWSER_MODULE_EVICTORS_KEY,
   type TestFileInfo,
 } from './protocol';
 import type {
@@ -124,6 +125,16 @@ function __rstest_clean_browser_module_cache__(moduleIds) {
 }
 
 (globalThis[${JSON.stringify(RSTEST_BROWSER_CACHE_CLEANERS_KEY)}] ??= new Set()).add(__rstest_clean_browser_module_cache__);
+
+function __rstest_evict_modules__() {
+  for (var id in __webpack_module_cache__) {
+    if (!/[\\/]@rstest[\\/+]|@rstest\\+|rstest_virtual/.test(id)) {
+      delete __webpack_module_cache__[id];
+    }
+  }
+}
+
+(globalThis[${JSON.stringify(RSTEST_BROWSER_MODULE_EVICTORS_KEY)}] ??= new Set()).add(__rstest_evict_modules__);
 `;
       }
     }

@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { relative } from 'pathe';
+import type { BrowserFreshModulesOptions } from './protocol';
 import type { ScheduledTestFile } from './schedulerSeam';
 
 // Prototype for https://github.com/web-infra-dev/rstest/issues/2306. It changes nothing unless
@@ -7,6 +8,29 @@ import type { ScheduledTestFile } from './schedulerSeam';
 // runs Rstest as released.
 export const sharedPagesPatchEnabled = (): boolean =>
   process.env.RSTEST_BROWSER_SHARED_PAGES === '1';
+
+const FRESH_RESETS = ['timers', 'resources', 'listeners', 'objects'] as const;
+
+/** RSTEST_BROWSER_FRESH_MODULES=1: every file on a shared page gets fresh modules. */
+export const freshModulesOptions = ():
+  BrowserFreshModulesOptions | undefined => {
+  if (
+    !sharedPagesPatchEnabled() ||
+    process.env.RSTEST_BROWSER_FRESH_MODULES !== '1'
+  ) {
+    return undefined;
+  }
+  const entries = (process.env.RSTEST_BROWSER_FRESH_SKIP ?? '')
+    .split(',')
+    .filter(Boolean);
+  return {
+    skip: FRESH_RESETS.filter((reset) => entries.includes(reset)),
+    keepListeners: entries
+      .filter((entry) => entry.startsWith('keep:'))
+      .map((entry) => entry.slice('keep:'.length)),
+    log: process.env.RSTEST_BROWSER_FRESH_LOG === '1',
+  };
+};
 
 const FILES_PER_SHARED_PAGE = 8;
 const SHARED_PAGES_PER_WORKER = 3;
@@ -83,6 +107,19 @@ export const assignSharedPages = (
 
   if (!queue.every(sharesPages)) {
     return pagePerFile('isolate is on');
+  }
+  // Reproduces an order-dependent failure: the selected files, in path order, on one page.
+  if (process.env.RSTEST_BROWSER_SINGLE_PAGE === '1') {
+    queue.sort((a, b) => compareStrings(a.testPath, b.testPath));
+    for (const file of queue) {
+      pageByFile.set(file, 0);
+    }
+    logSharedPages(
+      `${queue.length} test files on one page`,
+      [{ files: queue }],
+      workers,
+    );
+    return pageOf;
   }
   const shared = queue.filter((file) => !needsOwnPage(file));
   if (shared.length < FILES_PER_SHARED_PAGE * workers) {
