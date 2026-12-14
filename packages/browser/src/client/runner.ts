@@ -718,6 +718,8 @@ const run = async () => {
   let previousIstanbulCoverage: CoverageMapData | undefined;
   let freshPage: FreshPage | undefined;
   let freshPageLog: string[] = [];
+  let freshPageError: Error | undefined;
+  let previousTestPath: string | undefined;
   try {
     for (let fileIndex = 0; fileIndex < testKeysToRun.length; fileIndex++) {
       const key = testKeysToRun[fileIndex]!;
@@ -726,7 +728,14 @@ const run = async () => {
       window.__RSTEST_BROWSER_OPTIONS__ = options;
       if (options.freshModules) {
         if (freshPage) {
-          freshPageLog = restoreFreshPage(freshPage);
+          const restored = restoreFreshPage(freshPage);
+          freshPageLog = restored.log;
+          freshPageError =
+            restored.unresettable.length > 0
+              ? new Error(
+                  `[Rstest] ${previousTestPath} ran before this file on its page and left what fresh modules cannot reset: ${restored.unresettable.join('; ')}. Run it on a page of its own.`,
+                )
+              : undefined;
           for (const evictor of moduleEvictors()) {
             evictor.evictTestModules();
           }
@@ -736,6 +745,7 @@ const run = async () => {
         // The evicted setup files evaluate again and register their hooks anew.
         setupListeners = undefined;
       }
+      previousTestPath = testPath;
       const taskStack: CurrentTaskInfo[] = [
         {
           taskId: getFileTaskId(testPath),
@@ -1006,6 +1016,9 @@ const run = async () => {
             for (const evictor of moduleEvictors()) {
               evictor.recordRunnerModules();
             }
+          }
+          if (freshPageError) {
+            throw freshPageError;
           }
           await loadSetupFiles();
           setupListeners ??= runtime.runner.getRootSuiteListeners();
