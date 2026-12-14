@@ -65,8 +65,10 @@ import {
 import { callBrowserRpc } from './browserRpc';
 import {
   type FreshPage,
+  type FreshRstest,
   restoreFreshPage,
   snapshotFreshPage,
+  snapshotRstest,
 } from './freshPage';
 import { resetViewport, setViewportConcurrencyReader } from './viewport';
 import { adoptRunIdentity, getRunIdentity } from './runIdentity';
@@ -727,6 +729,7 @@ const run = async () => {
   let workerCleanupAttempted = false;
   let previousIstanbulCoverage: CoverageMapData | undefined;
   let freshPage: FreshPage | undefined;
+  let freshRstest: FreshRstest | undefined;
   let freshPageLog: string[] = [];
   let freshPageError: Error | undefined;
   let previousTestPath: string | undefined;
@@ -738,7 +741,7 @@ const run = async () => {
       window.__RSTEST_BROWSER_OPTIONS__ = options;
       if (options.freshModules) {
         if (freshPage) {
-          const restored = restoreFreshPage(freshPage);
+          const restored = await restoreFreshPage(freshPage, freshRstest);
           freshPageLog = restored.log;
           freshPageError =
             restored.unresettable.length > 0
@@ -750,7 +753,7 @@ const run = async () => {
             evictor.evictTestModules();
           }
         } else {
-          freshPage = snapshotFreshPage(options.freshModules);
+          freshPage = await snapshotFreshPage(options.freshModules);
         }
       }
       previousTestPath = testPath;
@@ -1024,6 +1027,7 @@ const run = async () => {
             // `setImmediate` polyfill whose listener the reset removes, and every later
             // `advanceTimersByTimeAsync` would wait forever.
             runtime.api.rstest.useRealTimers();
+            freshRstest = snapshotRstest(runtime.api.rstest);
             for (const evictor of moduleEvictors()) {
               evictor.recordRunnerModules();
             }
