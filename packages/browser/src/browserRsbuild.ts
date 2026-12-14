@@ -126,15 +126,23 @@ function __rstest_clean_browser_module_cache__(moduleIds) {
 
 (globalThis[${JSON.stringify(RSTEST_BROWSER_CACHE_CLEANERS_KEY)}] ??= new Set()).add(__rstest_clean_browser_module_cache__);
 
-function __rstest_evict_modules__() {
-  for (var id in __webpack_module_cache__) {
-    if (!/[\\/]@rstest[\\/+]|@rstest\\+|rstest_virtual/.test(id)) {
-      delete __webpack_module_cache__[id];
-    }
-  }
-}
+var __rstest_runner_module_ids__;
 
-(globalThis[${JSON.stringify(RSTEST_BROWSER_MODULE_EVICTORS_KEY)}] ??= new Set()).add(__rstest_evict_modules__);
+(globalThis[${JSON.stringify(RSTEST_BROWSER_MODULE_EVICTORS_KEY)}] ??= new Set()).add({
+  recordRunnerModules: function () {
+    __rstest_runner_module_ids__ = new Set(Object.keys(__webpack_module_cache__));
+  },
+  evictTestModules: function () {
+    if (!__rstest_runner_module_ids__) {
+      throw new Error('[Rstest] Test modules were evicted before the runner modules were recorded.');
+    }
+    for (var id in __webpack_module_cache__) {
+      if (!__rstest_runner_module_ids__.has(id)) {
+        delete __webpack_module_cache__[id];
+      }
+    }
+  },
+});
 `;
       }
     }
