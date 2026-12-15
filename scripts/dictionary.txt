@@ -215,6 +215,7 @@ unocss
 unpatch
 unplugin
 unrepresentable
+unresettable
 unrouted
 unsharded
 unshift

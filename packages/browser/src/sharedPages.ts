@@ -59,7 +59,7 @@ const needsOwnPage = (file: ScheduledTestFile): boolean => {
 
 type SharedPage = { files: ScheduledTestFile[]; size: number };
 
-// A failure that only shows with some neighbours fails again on a retry, in a file nobody
+// A failure that only shows with some neighbors fails again on a retry, in a file nobody
 // touched: the line says how the run was split, and RSTEST_BROWSER_PRINT_PAGES=1 names the files.
 const logSharedPages = (
   summary: string,
