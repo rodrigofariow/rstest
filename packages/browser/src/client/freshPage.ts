@@ -51,6 +51,51 @@ const isPageTarget = (target: EventTarget): boolean =>
   target === document.fonts ||
   target instanceof MediaQueryList;
 
+// Event handler properties (`body.onclick = fn`) are neither listeners nor attributes. React sets
+// `onclick` on a portal's container, document.body, only while it is empty, so every later file
+// would keep the first file's handler.
+type PageHandlers = {
+  label: string;
+  target: EventTarget;
+  values: Map<string, unknown>;
+}[];
+
+const snapshotPageHandlers = (): PageHandlers =>
+  (
+    [
+      ['window', window],
+      ['document', document],
+      ['html', document.documentElement],
+      ['head', document.head],
+      ['body', document.body],
+      ['visualViewport', window.visualViewport],
+      ['screen.orientation', screen.orientation],
+      ['document.fonts', document.fonts],
+    ] as const
+  ).flatMap(([label, target]) => {
+    if (!target) {
+      return [];
+    }
+    const values = new Map<string, unknown>();
+    for (const key in target) {
+      if (key.startsWith('on')) {
+        values.set(key, Reflect.get(target, key));
+      }
+    }
+    return [{ label, target, values }];
+  });
+
+const restorePageHandlers = (handlers: PageHandlers, log: string[]): void => {
+  for (const { label, target, values } of handlers) {
+    for (const [key, handler] of values) {
+      if (!Object.is(Reflect.get(target, key), handler)) {
+        log.push(`=${label}.${key}`);
+        Reflect.set(target, key, handler);
+      }
+    }
+  }
+};
+
 const recordPageListeners = (
   keep: readonly string[],
   logRemoved: boolean,
@@ -495,7 +540,7 @@ export type FreshPage = {
   location: { url: string; historyState: unknown; title: string };
   recorders: Record<'timers' | 'resources' | 'listeners', Recorder>;
   windowDescriptors: Record<PropertyKey, PropertyDescriptor>;
-  handlers: Map<string, unknown>;
+  handlers: PageHandlers;
   objects: Map<object, ObjectSnapshot>;
   attributes: Map<Element, [string, string][]>;
   head: Set<ChildNode>;
@@ -517,12 +562,6 @@ export const snapshotFreshPage = async (
     PropertyKey,
     PropertyDescriptor
   >;
-  const handlers = new Map<string, unknown>();
-  for (const key of Object.keys(windowDescriptors)) {
-    if (key.startsWith('on') && windowDescriptors[key]?.get) {
-      handlers.set(key, Reflect.get(window, key));
-    }
-  }
   return {
     options,
     takeCustomElements,
@@ -535,7 +574,7 @@ export const snapshotFreshPage = async (
     },
     recorders,
     windowDescriptors,
-    handlers,
+    handlers: snapshotPageHandlers(),
     objects: snapshotObjects(windowDescriptors),
     attributes: new Map(
       [document.documentElement, document.head, document.body].map(
@@ -597,12 +636,6 @@ const restoreWindow = (
     ) {
       log.push(`+${String(key)}`);
       Object.defineProperty(window, key, before);
-    }
-  }
-  for (const [key, handler] of fresh.handlers) {
-    if (!Object.is(Reflect.get(window, key), handler)) {
-      log.push(`=${key}`);
-      Reflect.set(window, key, handler);
     }
   }
   if (kept.length > 0) {
@@ -670,6 +703,7 @@ export const restoreFreshPage = async (
     }
   }
   restoreWindow(fresh, log, unresettable);
+  restorePageHandlers(fresh.handlers, log);
   if (!skip.includes('objects')) {
     restoreObjects(fresh.objects, log);
   }

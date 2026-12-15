@@ -2,7 +2,7 @@ import { expect, it, rs } from '@rstest/core';
 import '../set-immediate-polyfill';
 import { state } from '../state';
 
-it('leaves module state, globals, patches, listeners, timers and nodes behind', () => {
+it('leaves module state, globals, patches, listeners, handlers, timers and nodes behind', () => {
   state.count += 1;
   Object.assign(window, { leakedGlobal: true });
   Object.assign(Array.prototype, { leaked: true });
@@ -17,6 +17,9 @@ it('leaves module state, globals, patches, listeners, timers and nodes behind', 
     Object.assign(window, { leakedInterval: true });
   }, 1);
   document.body.append(document.createElement('leaked-node'));
+  document.body.onclick = () => {
+    throw new Error('a handler a-leaves.test.ts set ran in a later file');
+  };
   // Rstest's fake-timer controller lives for the page: first used here, after the polyfill.
   rs.useRealTimers();
   expect(state.count).toBe(1);
