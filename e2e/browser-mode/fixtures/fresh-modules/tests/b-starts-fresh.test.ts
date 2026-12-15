@@ -10,6 +10,7 @@ it('puts the realm back as the first file found it', async () => {
   expect('leaked' in Array.prototype).toBe(false);
   expect('leaked' in Object.getPrototypeOf(function* () {})).toBe(false);
   expect(document.querySelector('leaked-node')).toBeNull();
+  expect(document.body.onclick).toBeNull();
   document.body.click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect('leakedInterval' in window).toBe(false);
