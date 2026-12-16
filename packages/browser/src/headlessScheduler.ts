@@ -117,6 +117,8 @@ export const createHeadlessScheduler = async ({
   };
 
   const rowsByProject = groupRowsByProject(projectRuntimeConfigs);
+  // Read once, so a bad entry fails the run at startup instead of every page.
+  const freshModules = freshModulesOptions();
 
   const runLifecycle = new RunSessionLifecycle<ActiveHeadlessRun>();
   const sessionRegistry = new RunnerSessionRegistry();
@@ -603,7 +605,6 @@ export const createHeadlessScheduler = async ({
         },
       });
 
-      const freshModules = freshModulesOptions();
       const inlineOptions: BrowserHostConfig = {
         ...hostOptions,
         ...(freshModules ? { freshModules } : {}),
