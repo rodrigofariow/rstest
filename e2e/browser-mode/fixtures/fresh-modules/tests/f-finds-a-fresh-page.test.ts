@@ -5,7 +5,9 @@ it('starts with the storage, cookies and IndexedDB of a new browser context', as
   expect(sessionStorage.length).toBe(0);
   expect(document.cookie).toBe('');
   const databases = await indexedDB.databases();
-  expect(databases.map(({ name }) => name)).not.toContain('leaked-database');
+  const names = databases.map(({ name }) => name);
+  expect(names).not.toContain('leaked-database');
+  expect(names).not.toContain('busy-database');
   expect(await caches.keys()).not.toContain('leaked-cache');
 });
 

@@ -25,7 +25,28 @@ it('leaves storage, cookies, IndexedDB, the URL, the title and rs state behind',
   expect(rs.isFakeTimers()).toBe(true);
 });
 
+// An app still writing as its file ends: its connection closes only once the transaction does.
+const keepWritingForASecond = () => {
+  const request = indexedDB.open('busy-database');
+  request.addEventListener('upgradeneeded', () => {
+    request.result.createObjectStore('busy');
+  });
+  request.addEventListener('success', () => {
+    const store = request.result
+      .transaction('busy', 'readwrite')
+      .objectStore('busy');
+    const end = performance.now() + 1000;
+    const writeAgain = () => {
+      if (performance.now() < end) {
+        store.put(0, 'key').addEventListener('success', writeAgain);
+      }
+    };
+    writeAgain();
+  });
+};
+
 // Fails after its tests: the setup files' afterAll hooks after it are skipped.
 afterAll(() => {
+  keepWritingForASecond();
   throw new Error('e-leaves-page-state afterAll fails');
 });

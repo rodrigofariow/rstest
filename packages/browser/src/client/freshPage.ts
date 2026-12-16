@@ -1,4 +1,7 @@
-import { globalApis } from '@rstest/core/internal/browser-runtime';
+import {
+  getRealTimers,
+  globalApis,
+} from '@rstest/core/internal/browser-runtime';
 import type { BrowserFreshModulesOptions } from '../protocol';
 import { Locator, page } from './locator';
 
@@ -411,13 +414,31 @@ const snapshotStorage = async (): Promise<StorageSnapshot> => ({
   caches: new Set('caches' in window ? await caches.keys() : []),
 });
 
-const deleteDatabase = (name: string): Promise<boolean> =>
+// A connection closed while a transaction runs stays open until the transaction ends, so a
+// delete reports `blocked` and then goes ahead.
+const BLOCKED_DELETE_GRACE_MS = 2000;
+
+const deleteDatabase = (
+  name: string,
+  closeConnections: () => void,
+): Promise<boolean> =>
   new Promise((resolve) => {
     const request = indexedDB.deleteDatabase(name);
-    request.addEventListener('success', () => resolve(true));
-    request.addEventListener('error', () => resolve(false));
-    // Waiting on would hang the next file: what keeps it open is outside the page's modules.
-    request.addEventListener('blocked', () => resolve(false));
+    const timers = getRealTimers();
+    let grace: ReturnType<typeof timers.setTimeout> | undefined;
+    const settle = (deleted: boolean) => {
+      timers.clearTimeout(grace);
+      resolve(deleted);
+    };
+    request.addEventListener('success', () => settle(true));
+    request.addEventListener('error', () => settle(false));
+    request.addEventListener('blocked', () => {
+      // Opened while the reset awaited, after the connections were closed.
+      closeConnections();
+      // Not longer: what keeps it open past that is outside the page's modules, and waiting on
+      // would hang the next file.
+      grace ??= timers.setTimeout(() => settle(false), BLOCKED_DELETE_GRACE_MS);
+    });
   });
 
 const restoreStorage = async (
@@ -473,7 +494,7 @@ const restoreStorage = async (
       continue;
     }
     log.push(`indexedDB ${name}`);
-    if (!(await deleteDatabase(name))) {
+    if (!(await deleteDatabase(name, fresh.databaseConnections.closeAll))) {
       unresettable.push(`it kept the IndexedDB database ${name} open`);
     }
   }
