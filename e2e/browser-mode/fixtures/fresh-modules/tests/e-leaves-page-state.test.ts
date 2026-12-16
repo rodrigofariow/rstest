@@ -25,19 +25,35 @@ it('leaves storage, cookies, IndexedDB, the URL, the title and rs state behind',
   expect(rs.isFakeTimers()).toBe(true);
 });
 
-// An app still writing as its file ends: its connection closes only once the transaction does.
-const keepWritingForASecond = () => {
+// Taken before the test fakes timers: the fake clock stands still.
+const now = performance.now.bind(performance);
+
+const openBusyDatabase = (onOpen: (database: IDBDatabase) => void) => {
   const request = indexedDB.open('busy-database');
   request.addEventListener('upgradeneeded', () => {
     request.result.createObjectStore('busy');
   });
-  request.addEventListener('success', () => {
-    const store = request.result
-      .transaction('busy', 'readwrite')
-      .objectStore('busy');
-    const end = performance.now() + 1000;
+  request.addEventListener('success', () => onOpen(request.result));
+};
+
+// An app still caching responses as its file ends, for longer than any fixed grace: a connection
+// closes only once its transaction does, and a response that arrives meanwhile opens another one.
+const keepCachingResponses = () => {
+  openBusyDatabase((database) => {
+    const store = database.transaction('busy', 'readwrite').objectStore('busy');
+    const start = now();
+    let cachedAnother = false;
     const writeAgain = () => {
-      if (performance.now() < end) {
+      if (!cachedAnother && now() - start > 2000) {
+        cachedAnother = true;
+        openBusyDatabase((another) => {
+          another
+            .transaction('busy', 'readwrite')
+            .objectStore('busy')
+            .put(1, 'another');
+        });
+      }
+      if (now() - start < 3000) {
         store.put(0, 'key').addEventListener('success', writeAgain);
       }
     };
@@ -47,6 +63,6 @@ const keepWritingForASecond = () => {
 
 // Fails after its tests: the setup files' afterAll hooks after it are skipped.
 afterAll(() => {
-  keepWritingForASecond();
+  keepCachingResponses();
   throw new Error('e-leaves-page-state afterAll fails');
 });
