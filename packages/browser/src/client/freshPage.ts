@@ -352,10 +352,26 @@ const restoreObjects = (
   }
 };
 
+const firstOf = (
+  target: EventTarget,
+  types: readonly string[],
+): Promise<void> =>
+  new Promise((resolve) => {
+    for (const type of types) {
+      target.addEventListener(type, () => resolve(), { once: true });
+    }
+  });
+
+type DatabaseConnections = {
+  /** Resolves once they are closed: one closed while a transaction runs stays open until it ends. */
+  closeAll: () => Promise<void>;
+};
+
 // The previous file's app keeps its connections open, and an open connection blocks deleting
 // its database.
-const recordDatabaseConnections = (): { closeAll: () => void } => {
+const recordDatabaseConnections = (): DatabaseConnections => {
   const requests: IDBOpenDBRequest[] = [];
+  const running = new Set<Promise<void>>();
   const open = IDBFactory.prototype.open;
   IDBFactory.prototype.open = function (
     this: IDBFactory,
@@ -365,16 +381,31 @@ const recordDatabaseConnections = (): { closeAll: () => void } => {
     requests.push(request);
     return request;
   };
+  const transaction = IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction = function (
+    this: IDBDatabase,
+    ...args: Parameters<IDBDatabase['transaction']>
+  ) {
+    const created = transaction.apply(this, args);
+    // Not on `error`: a failed request fires it at its transaction, which goes on when the app
+    // handles it.
+    const ended = firstOf(created, ['complete', 'abort']);
+    running.add(ended);
+    void ended.then(() => running.delete(ended));
+    return created;
+  };
   return {
-    closeAll: () => {
-      for (const request of requests.splice(0)) {
-        if (request.readyState === 'pending') {
-          request.addEventListener('success', () => request.result.close());
-        } else {
+    closeAll: async () => {
+      await Promise.all(
+        requests.splice(0).map(async (request) => {
+          if (request.readyState === 'pending') {
+            await firstOf(request, ['success', 'error']);
+          }
           // Undefined when the open failed.
           (request.result as IDBDatabase | undefined)?.close();
-        }
-      }
+        }),
+      );
+      await Promise.all(running);
     },
   };
 };
@@ -414,32 +445,59 @@ const snapshotStorage = async (): Promise<StorageSnapshot> => ({
   caches: new Set('caches' in window ? await caches.keys() : []),
 });
 
-// A connection closed while a transaction runs stays open until the transaction ends, so a
-// delete reports `blocked` and then goes ahead.
-const BLOCKED_DELETE_GRACE_MS = 2000;
+// Past this, what keeps a database open is outside the page's modules, or a transaction that never
+// ends: the next file fails on it instead of hanging.
+const DATABASE_RESET_TIMEOUT_MS = 10_000;
 
 const deleteDatabase = (
   name: string,
-  closeConnections: () => void,
+  closeConnections: () => Promise<void>,
 ): Promise<boolean> =>
   new Promise((resolve) => {
     const request = indexedDB.deleteDatabase(name);
-    const timers = getRealTimers();
-    let grace: ReturnType<typeof timers.setTimeout> | undefined;
-    const settle = (deleted: boolean) => {
-      timers.clearTimeout(grace);
-      resolve(deleted);
-    };
-    request.addEventListener('success', () => settle(true));
-    request.addEventListener('error', () => settle(false));
-    request.addEventListener('blocked', () => {
-      // Opened while the reset awaited, after the connections were closed.
-      closeConnections();
-      // Not longer: what keeps it open past that is outside the page's modules, and waiting on
-      // would hang the next file.
-      grace ??= timers.setTimeout(() => settle(false), BLOCKED_DELETE_GRACE_MS);
-    });
+    request.addEventListener('success', () => resolve(true));
+    request.addEventListener('error', () => resolve(false));
+    // Opened while the reset awaited: the delete goes ahead once those close too.
+    request.addEventListener('blocked', () => void closeConnections());
   });
+
+const restoreDatabases = async (
+  fresh: FreshPage,
+  log: string[],
+  unresettable: string[],
+): Promise<void> => {
+  const timers = getRealTimers();
+  let timeout: ReturnType<typeof timers.setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timeout = timers.setTimeout(
+      () => resolve(false),
+      DATABASE_RESET_TIMEOUT_MS,
+    );
+  });
+  const { closeAll } = fresh.databaseConnections;
+  try {
+    // Not deleting meanwhile: an open the app makes while a delete waits on a transaction queues
+    // behind the delete, and creates the database again once it is gone.
+    await Promise.race([closeAll(), timedOut]);
+    const added = (await indexedDB.databases()).flatMap(({ name }) =>
+      name === undefined || fresh.storage.databases.has(name) ? [] : [name],
+    );
+    // Side by side: one held open would leave the others no time before the bound.
+    const deleted = await Promise.all(
+      added.map((name) =>
+        Promise.race([deleteDatabase(name, closeAll), timedOut]),
+      ),
+    );
+    added.forEach((name, index) => {
+      log.push(`indexedDB ${name}`);
+      if (!deleted[index]) {
+        unresettable.push(`it kept the IndexedDB database ${name} open`);
+      }
+    });
+  } finally {
+    timers.clearTimeout(timeout);
+  }
+};
 
 const restoreStorage = async (
   fresh: FreshPage,
@@ -488,16 +546,7 @@ const restoreStorage = async (
       unresettable.push(`it set the cookies ${kept.join(', ')}`);
     }
   }
-  fresh.databaseConnections.closeAll();
-  for (const { name } of await indexedDB.databases()) {
-    if (name === undefined || storage.databases.has(name)) {
-      continue;
-    }
-    log.push(`indexedDB ${name}`);
-    if (!(await deleteDatabase(name, fresh.databaseConnections.closeAll))) {
-      unresettable.push(`it kept the IndexedDB database ${name} open`);
-    }
-  }
+  await restoreDatabases(fresh, log, unresettable);
   if ('caches' in window) {
     for (const key of await caches.keys()) {
       if (!storage.caches.has(key)) {
@@ -556,7 +605,7 @@ const recordCustomElements = (): (() => string[]) => {
 export type FreshPage = {
   options: BrowserFreshModulesOptions;
   takeCustomElements: () => string[];
-  databaseConnections: { closeAll: () => void };
+  databaseConnections: DatabaseConnections;
   storage: StorageSnapshot;
   location: { url: string; historyState: unknown; title: string };
   recorders: Record<'timers' | 'resources' | 'listeners', Recorder>;
