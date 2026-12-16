@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { defineConfig } from '@rstest/core';
 import { BROWSER_PORTS, BROWSER_TEST_TIMEOUT } from '../ports';
 
@@ -12,4 +13,13 @@ export default defineConfig({
   setupFiles: ['./setup.ts'],
   include: ['tests/**/*.test.ts'],
   testTimeout: BROWSER_TEST_TIMEOUT,
+  tools: {
+    bundlerChain: (chain) => {
+      for (const entryName of Object.keys(chain.entryPoints.entries() ?? {})) {
+        chain
+          .entry(entryName)
+          .prepend(join(import.meta.dirname, 'page-lived.ts'));
+      }
+    },
+  },
 });
