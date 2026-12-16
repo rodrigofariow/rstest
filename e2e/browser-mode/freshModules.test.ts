@@ -19,6 +19,17 @@ describe('browser mode - fresh modules on a shared page (#2306 prototype)', () =
     expect(cli.stdout).toMatch(/Tests.*4 passed/);
   });
 
+  it('gives the next file the modules the page loaded first after rs.resetModules', async () => {
+    const { expectExecSuccess, cli } = await runBrowserCli('fresh-modules', {
+      args: ['g-resets-modules', 'h-after-reset-modules'],
+      env,
+    });
+
+    await expectExecSuccess();
+    expect(cli.stdout).toContain('2 test files on one page');
+    expect(cli.stdout).toMatch(/Tests.*2 passed/);
+  });
+
   it('fails the next file on what the reset cannot undo', async () => {
     const { expectExecFailed, cli } = await runBrowserCli('fresh-modules', {
       args: ['c-defines-element', 'd-after-element'],

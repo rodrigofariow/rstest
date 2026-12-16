@@ -126,21 +126,26 @@ function __rstest_clean_browser_module_cache__(moduleIds) {
 
 (globalThis[${JSON.stringify(RSTEST_BROWSER_CACHE_CLEANERS_KEY)}] ??= new Set()).add(__rstest_clean_browser_module_cache__);
 
-var __rstest_runner_module_ids__;
+var __rstest_runner_modules__;
 
 (globalThis[${JSON.stringify(RSTEST_BROWSER_MODULE_EVICTORS_KEY)}] ??= new Set()).add({
   recordRunnerModules: function () {
-    __rstest_runner_module_ids__ = new Set(Object.keys(__webpack_module_cache__));
+    __rstest_runner_modules__ = new Map(Object.entries(__webpack_module_cache__));
   },
   evictTestModules: function () {
-    if (!__rstest_runner_module_ids__) {
+    if (!__rstest_runner_modules__) {
       throw new Error('[Rstest] Test modules were evicted before the runner modules were recorded.');
     }
     for (var id in __webpack_module_cache__) {
-      if (!__rstest_runner_module_ids__.has(id)) {
+      if (!__rstest_runner_modules__.has(id)) {
         delete __webpack_module_cache__[id];
       }
     }
+    // rs.resetModules() deletes the runner's modules too, but the page still runs their first
+    // copies: the next file must import those, not evaluate a second copy.
+    __rstest_runner_modules__.forEach(function (module, runnerId) {
+      __webpack_module_cache__[runnerId] = module;
+    });
   },
 });
 `;
