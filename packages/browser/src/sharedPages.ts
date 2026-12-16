@@ -18,6 +18,13 @@ const FRESH_RESETS = [
   'rstest',
 ] as const;
 
+type FreshReset = (typeof FRESH_RESETS)[number];
+
+const isFreshReset = (entry: string): entry is FreshReset =>
+  FRESH_RESETS.some((reset) => reset === entry);
+
+const KEEP_LISTENERS = /^keep:([^:]+(?::[^:]+)?)$/;
+
 /** RSTEST_BROWSER_FRESH_MODULES=1: every file on a shared page gets fresh modules. */
 export const freshModulesOptions = ():
   BrowserFreshModulesOptions | undefined => {
@@ -27,14 +34,26 @@ export const freshModulesOptions = ():
   ) {
     return undefined;
   }
-  const entries = (process.env.RSTEST_BROWSER_FRESH_SKIP ?? '')
+  const skip: FreshReset[] = [];
+  const keepListeners: string[] = [];
+  // A typo ignored would reset what the run meant to leave out.
+  for (const entry of (process.env.RSTEST_BROWSER_FRESH_SKIP ?? '')
     .split(',')
-    .filter(Boolean);
+    .filter(Boolean)) {
+    const kept = KEEP_LISTENERS.exec(entry)?.[1];
+    if (isFreshReset(entry)) {
+      skip.push(entry);
+    } else if (kept !== undefined) {
+      keepListeners.push(kept);
+    } else {
+      throw new Error(
+        `RSTEST_BROWSER_FRESH_SKIP has the unknown entry "${entry}". It takes a comma-separated list of ${FRESH_RESETS.join(', ')}, keep:<target> and keep:<target>:<type>.`,
+      );
+    }
+  }
   return {
-    skip: FRESH_RESETS.filter((reset) => entries.includes(reset)),
-    keepListeners: entries
-      .filter((entry) => entry.startsWith('keep:'))
-      .map((entry) => entry.slice('keep:'.length)),
+    skip,
+    keepListeners,
     log: process.env.RSTEST_BROWSER_FRESH_LOG === '1',
   };
 };
